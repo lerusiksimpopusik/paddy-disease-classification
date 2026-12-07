@@ -22,7 +22,7 @@
 Нужны Python 3.11–3.13, [uv](https://docs.astral.sh/uv/getting-started/installation/), Git и учётная запись Kaggle с принятыми правилами соревнования. Из корня проекта:
 
 ```bash
-uv sync --frozen
+uv sync
 uv run pre-commit install
 uv run pre-commit run -a
 ```

@@ -1,0 +1,15 @@
+defaults:
+  - model: cnn
+  - data: default
+  - trainer: default
+  - _self_
+
+experiment_name: paddy-doctor
+run_name: ${model.name}-seed${seed}
+tracking_uri: file:./mlruns
+output_dir: artifacts
+seed: 42
+split_id: seed${seed}_val${data.val_fraction}
+split_file: splits/${split_id}.csv
+plots_dir: plots/${split_id}/${model.name}
+patience: 3
