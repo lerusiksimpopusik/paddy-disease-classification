@@ -15,14 +15,14 @@
 
 ## Состояние проекта
 
-Сейчас подготовлены пакет, зависимости, базовые проверки кода и DVC-метаданные для скачанного набора данных. Обучение, экспорт модели и сервер будут добавлены ответственными участниками. Команды этих этапов появятся ниже после реализации, чтобы инструкция не обещала несуществующие действия.
+Сейчас подготовлены пакет, зависимости, базовые проверки кода, DVC-метаданные и команды обучения CNN-бейзлайна и EfficientNet-B0. Экспорт модели и сервер будут добавлены ответственными участниками.
 
 ## Setup
 
 Нужны Python 3.11–3.13, [uv](https://docs.astral.sh/uv/getting-started/installation/), Git и учётная запись Kaggle с принятыми правилами соревнования. Из корня проекта:
 
 ```bash
-uv sync
+uv sync --frozen
 uv run pre-commit install
 uv run pre-commit run -a
 ```
@@ -60,11 +60,26 @@ test_images/<image_id>.jpg
 
 ## Train
 
-ждем егора
+Обучение использует только размеченные изображения и вызывает `ensure_data("train")` перед чтением данных. Из корня проекта после `uv sync --frozen`:
+
+```bash
+uv run python -m paddy_doctor.train --model cnn --epochs 10 --batch-size 64 --num-workers 4 --seed 42
+uv run python -m paddy_doctor.train --model efficientnet_b0 --pretrained --epochs 10 --batch-size 64 --num-workers 4 --seed 42
+```
+
+`--pretrained` загружает веса ImageNet для EfficientNet-B0 при первом запуске; без этого флага модель обучается с нуля. На Windows `uv sync --frozen` устанавливает CUDA-сборку PyTorch из официального индекса; на других системах используется сборка, доступная через PyPI. Обучение автоматически выбирает один GPU, если он доступен, иначе CPU. Параметры `--learning-rate`, `--weight-decay`, `--val-fraction`, `--num-workers` и `--output-dir` можно изменить через CLI. Запустите `uv run python -m paddy_doctor.train --help` для полного списка.
+
+Разбиение `train.csv` на обучение и валидацию стратифицировано по классу (по умолчанию 80/20) и повторяется при том же seed. Оба варианта используют вход 224×224, одинаковую нормализацию и аугментацию обучающей части; валидационные изображения не аугментируются. Лучший по `val_acc` и последний checkpoint сохраняются в `artifacts/<model>/checkpoints/`, история метрик — в `artifacts/<model>/logs/`, параметры и итог — в `artifacts/<model>/summary.json`. Логи, сводки и промежуточные checkpoint локальны и исключены из Git. Два проверенных checkpoint ниже хранятся через Git LFS; после клонирования репозитория с установленным Git LFS выполните `git lfs pull`.
+
+Проверочный запуск команд выше на 10 эпохах (seed 42, 8325 обучающих и 2082 валидационных изображения) дал лучшую `val_acc` 0.6455 для CNN и 0.9573 для EfficientNet-B0 с весами ImageNet. Это точность на отложенной части `train.csv`, а не результат на тестовом наборе Kaggle. В checkpoint записан порядок классов; модель загружается через `PaddyClassifier.load_from_checkpoint(path, map_location="cpu")` без повторного скачивания весов ImageNet.
+
+- [CNN checkpoint](./artifacts/cnn/checkpoints/epoch09-acc0.6455.ckpt)
+- [EfficientNet-B0 checkpoint](./artifacts/efficientnet_b0/checkpoints/epoch08-acc0.9573.ckpt)
 
 ## Валидация и эксперименты
 
-ждем леру
+Для сравнения моделей на одном сохранённом разбиении используйте отдельную
+команду с Hydra и MLflow. См. [инструкцию по экспериментам](./EXPERIMENTS.md).
 
 ## Production preparation
 
@@ -77,7 +92,7 @@ test_images/<image_id>.jpg
 ## Правила работы с репозиторием
 
 - Рабочую версию сдаём в основной ветке `main` или `master`; проверяющий использует именно её.
-- Не добавляем в Git изображения, CSV с данными и предсказаниями, checkpoint, ONNX/TensorRT-файлы, DVC cache, локальные секреты и `.venv`.
+- Не добавляем в Git изображения, CSV с данными и предсказаниями, промежуточные checkpoint, ONNX/TensorRT-файлы, DVC cache, локальные секреты и `.venv`. Два лучших checkpoint выше — исключение; они хранятся через Git LFS.
 - Перед передачей изменений запускаем `uv run pre-commit run -a` и проверяем инструкцию из чистого окружения.
 - Название Python-пакета — `paddy_doctor`; файлы и функции называем в `snake_case`.
 - В коде не отключаем предупреждения глобально и не выполняем работу при импорте модуля.
