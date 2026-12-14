@@ -1,12 +1,13 @@
 defaults:
   - model: cnn
   - data: default
+  - preprocessing: default
   - trainer: default
   - _self_
 
 experiment_name: paddy-doctor
 run_name: ${model.name}-seed${seed}
-tracking_uri: sqlite:///mlflow.db
+tracking_uri: http://127.0.0.1:8080
 output_dir: artifacts
 seed: 42
 split_id: seed${seed}_val${data.val_fraction}

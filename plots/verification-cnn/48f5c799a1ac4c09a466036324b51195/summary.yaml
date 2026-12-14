@@ -1,0 +1,11 @@
+model: cnn
+git_commit_id: 838a760c0a2eac4a0593e8c9721d339089fe7f0c
+split_id: seed42_val0.2
+seed: 42
+val_fraction: 0.2
+split_file: /Users/nurshat/Workspace/University/ML OP/paddy-disease-classification/splits/seed42_val0.2.csv
+accuracy: 0.1628242074927954
+macro_f1: 0.057393395794553735
+balanced_accuracy: 0.10805056706150587
+best_checkpoint: /Users/nurshat/Workspace/University/ML OP/paddy-disease-classification/artifacts/seed42_val0.2/cnn/48f5c799a1ac4c09a466036324b51195/checkpoints/epoch00-f10.0000.ckpt
+mlflow_run_id: 8d8766a7102c47eea8409f8c5d95f615

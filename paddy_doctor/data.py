@@ -7,15 +7,15 @@ import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
-from dvc.exceptions import DvcException
-from dvc.repo import Repo
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+TRAIN_IMAGE_COUNT = 10_407
+TEST_IMAGE_COUNT = 3_469
+CLASS_COUNT = 10
 COMPETITION = "paddy-disease-classification"
 DATA_PATHS = ("train.csv", "sample_submission.csv", "train_images", "test_images")
 DATA_TARGETS = {
     "train": ("train.csv", "train_images"),
-    "infer": ("test_images", "sample_submission.csv"),
+    "infer": ("train.csv", "test_images", "sample_submission.csv"),
 }
 
 
@@ -36,9 +36,9 @@ def _validate_data(root: Path) -> None:
     with (root / "sample_submission.csv").open(newline="") as input_file:
         test_rows = list(csv.DictReader(input_file))
 
-    if len(train_rows) != 10407 or len(test_rows) != 3469:
+    if len(train_rows) != TRAIN_IMAGE_COUNT or len(test_rows) != TEST_IMAGE_COUNT:
         raise ValueError("Unexpected number of rows in the Kaggle CSV files")
-    if len({row["label"] for row in train_rows}) != 10:
+    if len({row["label"] for row in train_rows}) != CLASS_COUNT:
         raise ValueError("Expected ten classes in train.csv")
     if any(
         not (root / "train_images" / row["label"] / row["image_id"]).is_file()
@@ -60,6 +60,8 @@ def download_data(root: Path = PROJECT_ROOT, archive: Path | None = None) -> Pat
     Otherwise, use a previously downloaded archive or the Kaggle CLI. Kaggle
     authentication and acceptance of the competition rules may be required.
     """
+    from dvc.repo import Repo
+
     root = Path(root).resolve()
     missing = [name for name in DATA_PATHS if not (root / name).exists()]
     if missing:
@@ -100,7 +102,7 @@ def download_data(root: Path = PROJECT_ROOT, archive: Path | None = None) -> Pat
 
     metadata = {name: (root / f"{name}.dvc").read_bytes() for name in DATA_PATHS}
     with Repo(str(root)) as repo:
-        repo.add(DATA_PATHS)
+        repo.add([str(root / name) for name in DATA_PATHS])
         changed = [
             name
             for name in DATA_PATHS
@@ -113,17 +115,20 @@ def download_data(root: Path = PROJECT_ROOT, archive: Path | None = None) -> Pat
                 "Downloaded files differ from the DVC-pinned dataset: "
                 + ", ".join(changed)
             )
-        repo.push()
+        repo.push(targets=[str(root / f"{name}.dvc") for name in DATA_PATHS])
     return root
 
 
 def ensure_data(stage: str, root: Path = PROJECT_ROOT) -> Path:
     """Pull DVC data for training or inference, bootstrapping from Kaggle if needed."""
+    from dvc.exceptions import DvcException
+    from dvc.repo import Repo
+
     if stage not in DATA_TARGETS:
         raise ValueError(f"Unknown data stage: {stage!r}")
 
     root = Path(root).resolve()
-    targets = [f"{name}.dvc" for name in DATA_TARGETS[stage]]
+    targets = [str(root / f"{name}.dvc") for name in DATA_TARGETS[stage]]
     try:
         with Repo(str(root)) as repo:
             repo.pull(targets=targets)

@@ -1,87 +1,122 @@
+"""ONNX inference API with DVC preparation during application startup."""
+
 import csv
+import json
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from PIL import Image
-from torchvision import transforms
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from PIL import Image, UnidentifiedImageError
 
-from paddy_doctor.data import PROJECT_ROOT
-from paddy_doctor.training_data import (
-    IMAGE_SIZE,
-    IMAGENET_MEAN,
-    IMAGENET_STD,
+from paddy_doctor.constants import (
+    EFFICIENTNET,
+    MODEL_NAMES,
+    ONNX_INPUT,
+    ONNX_OUTPUT,
 )
+from paddy_doctor.data import CLASS_COUNT, PROJECT_ROOT, ensure_data
+from paddy_doctor.preprocessing import preprocessing_settings
 
-app = FastAPI(title="Paddy Doctor API")
-
-MODEL_DIR = PROJECT_ROOT / "deployment" / "models"
-CLASSES_FILE = PROJECT_ROOT / "train.csv"
-
-with open(CLASSES_FILE, encoding="utf-8") as f:
-    CLASSES = sorted({row["label"] for row in csv.DictReader(f)})
-
-preprocess = transforms.Compose(
-    [
-        transforms.Resize(256),
-        transforms.CenterCrop(IMAGE_SIZE),
-        transforms.ToTensor(),
-        transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
-    ]
-)
-
-sessions = {}
+PIXEL_MAX = 255.0
 
 
-def get_session(model_name):
-    if model_name not in ("cnn", "efficientnet_b0"):
+def preprocess_image(image: Image.Image, settings: dict) -> np.ndarray:
+    """Match torchvision Resize, CenterCrop, ToTensor and Normalize on RGB PIL."""
+    resize_size = settings["resize_size"]
+    image_size = settings["image_size"]
+    width, height = image.size
+    if width <= height:
+        resized = (resize_size, int(resize_size * height / width))
+    else:
+        resized = (int(resize_size * width / height), resize_size)
+    image = image.resize(resized, resample=Image.Resampling.BILINEAR)
+    left = round((image.width - image_size) / 2)
+    top = round((image.height - image_size) / 2)
+    image = image.crop((left, top, left + image_size, top + image_size))
+    pixels = np.asarray(image, dtype=np.float32).transpose(2, 0, 1) / PIXEL_MAX
+    mean = np.asarray(settings["mean"], dtype=np.float32)[:, None, None]
+    std = np.asarray(settings["std"], dtype=np.float32)[:, None, None]
+    return np.expand_dims((pixels - mean) / std, axis=0)
+
+
+def get_session(request: Request, model_name: str):
+    if model_name not in MODEL_NAMES:
         raise HTTPException(400, "Unknown model")
-
+    sessions = request.app.state.sessions
     if model_name not in sessions:
-        path = MODEL_DIR / f"{model_name}.onnx"
-
-        if not path.exists():
+        path = request.app.state.model_dir / f"{model_name}.onnx"
+        if not path.is_file():
             raise HTTPException(404, f"Model not found: {model_name}")
-
-        sessions[model_name] = ort.InferenceSession(
-            str(path),
-            providers=["CPUExecutionProvider"],
-        )
-
+        metadata_path = path.with_suffix(".json")
+        if not metadata_path.is_file():
+            raise HTTPException(
+                503, "Model metadata missing; export the checkpoint again"
+            )
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        settings = preprocessing_settings(metadata["preprocessing"])
+        classes = metadata["classes"]
+        if classes != request.app.state.classes:
+            raise RuntimeError("Exported class order differs from the dataset")
+        session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        output_shape = session.get_outputs()[0].shape
+        if output_shape[-1] != len(classes):
+            raise RuntimeError("ONNX output size does not match the class list")
+        sessions[model_name] = (session, settings)
     return sessions[model_name]
 
 
-@app.get("/")
-def root():
-    return {"message": "Paddy Doctor API is running"}
+def create_app(root: Path = PROJECT_ROOT) -> FastAPI:
+    """Build the API. Data access occurs only in the lifespan startup."""
+    root = Path(root).resolve()
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        ensure_data("infer", root)
+        with (root / "train.csv").open(newline="", encoding="utf-8") as classes_file:
+            classes = sorted({row["label"] for row in csv.DictReader(classes_file)})
+        if len(classes) != CLASS_COUNT:
+            raise ValueError(f"Expected {CLASS_COUNT} inference classes")
+        app.state.classes = classes
+        app.state.model_dir = root / "deployment" / "models"
+        app.state.sessions = {}
+        try:
+            yield
+        finally:
+            app.state.sessions.clear()
 
-@app.post("/predict")
-async def predict(
-    file: UploadFile = File(...),
-    model: str = "efficientnet_b0",
-):
-    try:
-        image = Image.open(file.file).convert("RGB")
-    except Exception:
-        raise HTTPException(400, "Invalid image")
+    app = FastAPI(title="Paddy Doctor API", lifespan=lifespan)
 
-    session = get_session(model)
+    @app.get("/")
+    def health():
+        return {"message": "Paddy Doctor API is running"}
 
-    inputs = preprocess(image).unsqueeze(0).numpy().astype(np.float32)
-    logits = session.run(["logits"], {"images": inputs})[0][0]
+    @app.post("/predict")
+    def predict(
+        request: Request,
+        file: UploadFile = File(...),
+        model: str = EFFICIENTNET,
+    ):
+        session, settings = get_session(request, model)
+        try:
+            with Image.open(file.file) as image:
+                inputs = preprocess_image(image.convert("RGB"), settings)
+        except (UnidentifiedImageError, OSError, ValueError):
+            raise HTTPException(400, "Invalid image")
+        logits = session.run([ONNX_OUTPUT], {ONNX_INPUT: inputs})[0][0]
+        probabilities = np.exp(logits - np.max(logits))
+        probabilities /= probabilities.sum()
+        prediction = int(np.argmax(probabilities))
+        classes = request.app.state.classes
+        return {
+            "model": model,
+            "prediction": classes[prediction],
+            "confidence": float(probabilities[prediction]),
+            "probabilities": {
+                name: float(probability)
+                for name, probability in zip(classes, probabilities)
+            },
+        }
 
-    probabilities = np.exp(logits - np.max(logits))
-    probabilities /= probabilities.sum()
-
-    prediction = int(np.argmax(probabilities))
-
-    return {
-        "model": model,
-        "prediction": CLASSES[prediction],
-        "confidence": float(probabilities[prediction]),
-        "probabilities": {
-            name: float(probability)
-            for name, probability in zip(CLASSES, probabilities)
-        },
-    }
+    return app

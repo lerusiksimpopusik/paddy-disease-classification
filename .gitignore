@@ -52,5 +52,27 @@ htmlcov/
 /mlflow.db
 /mlflow.db-*
 /splits/
-/plots/
 /lightning_logs/
+
+# Exported model metadata belongs with local ONNX artifacts
+/deployment/models/
+/pretrained_checkpoints
+
+# Local tool caches and downloaded archives
+/tmp/
+/.cache/
+/.uv-cache/
+/.pre-commit-cache/
+/paddy-disease-classification.zip
+/.kaggle/
+kaggle.json
+
+# Local MLflow databases, WAL files and server artifacts
+/*.db
+/*.db-shm
+/*.db-wal
+/mlartifacts/
+
+# Default Hydra output directories
+/outputs/
+/multirun/

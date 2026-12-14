@@ -1,0 +1,6 @@
+outs:
+- md5: e3173c3b3941ba082993d0da26bc0277.dir
+  size: 53465811
+  nfiles: 2
+  hash: md5
+  path: pretrained_checkpoints

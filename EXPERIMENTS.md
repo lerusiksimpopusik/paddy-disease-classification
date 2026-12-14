@@ -1,38 +1,25 @@
 # Эксперименты обучения
 
-Обучение использует Hydra-конфиги из `configs/`, PyTorch Lightning и MLflow.
-CNN и EfficientNet-B0 запускаются с одним и тем же стратифицированным
-разбиением train/validation. При первом запуске создаётся `splits/seed42_val0.2.csv`;
-последующие модели читают этот файл и проверяют, что он соответствует `train.csv`.
-Чтобы менять split, задайте новый `seed` или `data.val_fraction`.
+Основной вход — `python -m paddy_doctor.train`.
+`python -m paddy_doctor.experiments` запускает ту же реализацию.
+Запуск MLflow, обучение и экспорт описаны в [README](./README.md).
 
-```powershell
-uv sync --frozen
-uv run python -m paddy_doctor.experiments model=cnn
-uv run python -m paddy_doctor.experiments model=efficientnet_b0
-```
+Hydra-конфиги находятся в `configs/`. Значение `tracking_uri` по умолчанию —
+`http://127.0.0.1:8080`.
+Обе модели используют сохранённое стратифицированное разбиение.
+При новом seed или доле validation создаётся другой файл в `splits/`.
+Это holdout-валидация. Пять фолдов из первоначального proposal не реализованы.
 
-Для запуска обеих моделей с одинаковым split одной командой:
+Lightning callback записывает train- и validation-метрики в активный MLflow run
+с номером эпохи. Локальный history.csv объединяет обе части в одну строку на эпоху.
+После обучения рассчитываются accuracy, macro F1, balanced accuracy и метрики
+классов для лучшего checkpoint по macro F1.
+Конфигурация и git commit ID сохраняются в run.yaml, итоговые метрики — в summary.yaml.
+Журнал `history.csv` и пять графиков находятся в
+`plots/<split_id>/<model>/<run_id>/`, их можно включать в репозиторий.
 
-```powershell
-uv run python -m paddy_doctor.experiments --multirun model=cnn,efficientnet_b0
-```
-
-Параметры можно переопределять Hydra CLI, например:
-
-```powershell
-uv run python -m paddy_doctor.experiments model=cnn seed=123 data.batch_size=64 trainer.max_epochs=20
-```
-
-Каждый запуск логирует параметры, git commit ID, accuracy, macro F1,
-balanced accuracy, precision/recall/F1 по каждому классу, checkpoint,
-classification report и графики в локальный MLflow. Метаданные хранятся в
-`mlflow.db`, файлы артефактов — в `mlruns/`.
-Три PNG-графика также сохраняются в `plots/<split_id>/<model>/`:
-матрица ошибок, метрики по классам и сравнение запусков в experiment.
-Интерфейс MLflow запускается командой `uv run mlflow ui --backend-store-uri sqlite:///mlflow.db`.
-
-Результаты измеряются на одном фиксированном holdout split; это не five-fold
-cross-validation. Для нового эксперимента на том же split используйте прежние
-`seed` и `data.val_fraction`. Для чистого сравнения не меняйте validation
-preprocessing и параметры split между моделями.
+Повторные запуски сохраняются в отдельных папках артефактов.
+`artifacts/<split_id>/<model>/summary.json` обновляется после успешного завершения
+и используется экспортом. Для выбора более раннего запуска используйте
+`--checkpoint`. При передаче проекта на другую машину обучите модель заново
+либо передайте веса вне Git и укажите их локальный путь.

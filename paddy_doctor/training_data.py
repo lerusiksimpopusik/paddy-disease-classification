@@ -4,40 +4,61 @@ import csv
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-import lightning as L
+import lightning
 from PIL import Image
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
 
+from paddy_doctor.constants import (
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_NUM_WORKERS,
+    DEFAULT_SEED,
+    DEFAULT_VAL_FRACTION,
+)
 from paddy_doctor.data import PROJECT_ROOT, ensure_data
-
-IMAGE_SIZE = 224
-IMAGENET_MEAN = (0.485, 0.456, 0.406)
-IMAGENET_STD = (0.229, 0.224, 0.225)
+from paddy_doctor.preprocessing import preprocessing_settings
 
 
 class PaddyImages(Dataset):
     """Labeled images with an explicit class order shared by both models."""
 
     def __init__(
-        self, root: Path, rows: list[dict], classes: list[str], training: bool
+        self,
+        root: Path,
+        rows: list[dict],
+        classes: list[str],
+        training: bool,
+        preprocessing: dict | None = None,
     ):
+        settings = preprocessing_settings(preprocessing)
         self.root = root
         self.rows = rows
         self.class_to_index = {name: index for index, name in enumerate(classes)}
         augment = (
             [
-                transforms.RandomResizedCrop(IMAGE_SIZE, scale=(0.75, 1.0)),
-                transforms.RandomHorizontalFlip(),
-                transforms.RandomVerticalFlip(),
+                transforms.RandomResizedCrop(
+                    settings["image_size"],
+                    scale=tuple(settings["crop_scale"]),
+                    ratio=tuple(settings["crop_ratio"]),
+                ),
+                transforms.RandomHorizontalFlip(
+                    settings["horizontal_flip_probability"]
+                ),
+                transforms.RandomVerticalFlip(settings["vertical_flip_probability"]),
             ]
             if training
-            else [transforms.Resize(256), transforms.CenterCrop(IMAGE_SIZE)]
+            else [
+                transforms.Resize(settings["resize_size"]),
+                transforms.CenterCrop(settings["image_size"]),
+            ]
         )
         self.transform = transforms.Compose(
             augment
-            + [transforms.ToTensor(), transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD)]
+            + [
+                transforms.ToTensor(),
+                transforms.Normalize(settings["mean"], settings["std"]),
+            ]
         )
 
     def __len__(self) -> int:
@@ -51,19 +72,21 @@ class PaddyImages(Dataset):
         return image_tensor, self.class_to_index[row["label"]]
 
 
-class PaddyDataModule(L.LightningDataModule):
+class PaddyDataModule(lightning.LightningDataModule):
     """Stratified, deterministic split of the competition training set."""
 
     def __init__(
         self,
         root: Path = PROJECT_ROOT,
-        batch_size: int = 32,
-        num_workers: int = 0,
-        val_fraction: float = 0.2,
-        seed: int = 42,
+        batch_size: int = DEFAULT_BATCH_SIZE,
+        num_workers: int = DEFAULT_NUM_WORKERS,
+        val_fraction: float = DEFAULT_VAL_FRACTION,
+        seed: int = DEFAULT_SEED,
         split_file: Path | str | None = None,
+        preprocessing: dict | None = None,
     ):
         super().__init__()
+        self.preprocessing = preprocessing_settings(preprocessing)
         self.root = Path(root)
         self.batch_size = batch_size
         self.num_workers = num_workers
@@ -87,8 +110,20 @@ class PaddyDataModule(L.LightningDataModule):
             rows = list(csv.DictReader(file))
         self.classes = sorted({row["label"] for row in rows})
         train_rows, val_rows = self._split_rows(rows)
-        self.train_set = PaddyImages(self.root, train_rows, self.classes, training=True)
-        self.val_set = PaddyImages(self.root, val_rows, self.classes, training=False)
+        self.train_set = PaddyImages(
+            self.root,
+            train_rows,
+            self.classes,
+            training=True,
+            preprocessing=self.preprocessing,
+        )
+        self.val_set = PaddyImages(
+            self.root,
+            val_rows,
+            self.classes,
+            training=False,
+            preprocessing=self.preprocessing,
+        )
 
     def _split_rows(self, rows: list[dict]) -> tuple[list[dict], list[dict]]:
         split_path = self.split_path

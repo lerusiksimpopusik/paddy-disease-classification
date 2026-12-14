@@ -1,23 +1,42 @@
 """CNN baseline and EfficientNet-B0 classifiers."""
 
-import lightning as L
+import lightning
 import torch
 from sklearn.metrics import f1_score, recall_score
 from torch import nn
 from torchvision.models import EfficientNet_B0_Weights, efficientnet_b0
 
+from paddy_doctor.constants import (
+    CNN,
+    DEFAULT_LEARNING_RATES,
+    DEFAULT_WEIGHT_DECAY,
+    EFFICIENTNET,
+    RGB_CHANNELS,
+)
+from paddy_doctor.preprocessing import preprocessing_settings
+
+CNN_CHANNELS = (32, 64, 128, 256)
+CONV_KERNEL_SIZE = 3
+POOL_SIZE = 2
+DROPOUT_RATE = 0.3
+
 
 def build_network(name: str, num_classes: int, pretrained: bool = False) -> nn.Module:
-    if name == "cnn":
+    if name == CNN:
         layers = []
-        in_channels = 3
-        for out_channels in (32, 64, 128, 256):
+        in_channels = RGB_CHANNELS
+        for out_channels in CNN_CHANNELS:
             layers.extend(
                 [
-                    nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1),
+                    nn.Conv2d(
+                        in_channels,
+                        out_channels,
+                        kernel_size=CONV_KERNEL_SIZE,
+                        padding=CONV_KERNEL_SIZE // 2,
+                    ),
                     nn.BatchNorm2d(out_channels),
                     nn.ReLU(inplace=True),
-                    nn.MaxPool2d(kernel_size=2),
+                    nn.MaxPool2d(kernel_size=POOL_SIZE),
                 ]
             )
             in_channels = out_channels
@@ -25,10 +44,10 @@ def build_network(name: str, num_classes: int, pretrained: bool = False) -> nn.M
             *layers,
             nn.AdaptiveAvgPool2d(1),
             nn.Flatten(),
-            nn.Dropout(0.3),
-            nn.Linear(256, num_classes),
+            nn.Dropout(DROPOUT_RATE),
+            nn.Linear(in_channels, num_classes),
         )
-    if name == "efficientnet_b0":
+    if name == EFFICIENTNET:
         weights = EfficientNet_B0_Weights.DEFAULT if pretrained else None
         model = efficientnet_b0(weights=weights)
         model.classifier[1] = nn.Linear(model.classifier[1].in_features, num_classes)
@@ -36,7 +55,7 @@ def build_network(name: str, num_classes: int, pretrained: bool = False) -> nn.M
     raise ValueError(f"Unknown model: {name}")
 
 
-class PaddyClassifier(L.LightningModule):
+class PaddyClassifier(lightning.LightningModule):
     """Shared objective and checkpoint format for both architectures.
 
     ``pretrained`` records the origin of the run in the checkpoint, while
@@ -48,12 +67,14 @@ class PaddyClassifier(L.LightningModule):
         self,
         model_name: str,
         classes: list[str],
-        learning_rate: float = 1e-3,
-        weight_decay: float = 1e-4,
+        learning_rate: float = DEFAULT_LEARNING_RATES[CNN],
+        weight_decay: float = DEFAULT_WEIGHT_DECAY,
         pretrained: bool = False,
         initialize_from_weights: bool = False,
+        preprocessing: dict | None = None,
     ):
         super().__init__()
+        preprocessing = preprocessing_settings(preprocessing)
         self.save_hyperparameters(ignore=["initialize_from_weights"])
         self.network = build_network(
             model_name, len(classes), pretrained=initialize_from_weights

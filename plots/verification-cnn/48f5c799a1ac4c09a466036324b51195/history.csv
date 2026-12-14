@@ -1,0 +1,3 @@
+epoch,train_loss,val_acc,val_loss,val_macro_f1,val_recall_bacterial_leaf_blight,val_recall_bacterial_leaf_streak,val_recall_bacterial_panicle_blight,val_recall_blast,val_recall_brown_spot,val_recall_dead_heart,val_recall_downy_mildew,val_recall_hispa,val_recall_normal,val_recall_tungro
+0,2.3585739135742188,0.0,2.357416868209839,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+1,2.455152750015259,0.0,2.3337583541870117,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0

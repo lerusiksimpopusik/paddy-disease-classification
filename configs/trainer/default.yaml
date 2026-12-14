@@ -3,3 +3,5 @@ accelerator: auto
 devices: 1
 precision: 16-mixed
 deterministic: true
+limit_train_batches: 1.0
+limit_val_batches: 1.0
